@@ -33,7 +33,7 @@ import {
   Vflow,
   ComponentDynamicNode,
 } from "ngx-vflow";
-import { Observable, Subject, Subscription, map } from "rxjs";
+import { Observable, Subject, Subscription, filter, map, take } from "rxjs";
 import { LiveTracesControlsComponent } from "../live-traces-controls/live-traces-controls.component";
 import { LiveTracesManagerService } from "../live-traces-manager.service";
 import { ReadableSpan } from "@opentelemetry/sdk-trace-base";
@@ -110,6 +110,7 @@ export class LiveTracesGraphComponent
   protected totalOperations$!: Observable<number>;
 
   private subscription?: Subscription;
+  private fitViewSubscription?: Subscription;
 
   // Injected services
   public manager = inject(LiveTracesManagerService);
@@ -166,6 +167,7 @@ export class LiveTracesGraphComponent
     if (this.subscription) {
       this.subscription.unsubscribe();
     }
+    this.fitViewSubscription?.unsubscribe();
   }
 
   /**
@@ -229,8 +231,19 @@ export class LiveTracesGraphComponent
       setTimeout(() => {
         const vf = this.vflow();
         if (vf) {
-          vf.fitView({ duration: 300 });
-          this.hasInitiallyFitView = true;
+          // A hidden browser tab pauses animation frames and resize
+          // notifications, so the flow may not have been measured yet and
+          // fitting now would compute a NaN viewport and freeze the graph.
+          // Wait until the flow is initialized, then fit on the next frame.
+          this.fitViewSubscription?.unsubscribe();
+          this.fitViewSubscription = vf.initialized$
+            .pipe(filter(Boolean), take(1))
+            .subscribe(() => {
+              requestAnimationFrame(() => {
+                vf.fitView({ duration: 300 });
+                this.hasInitiallyFitView = true;
+              });
+            });
         }
       }, 200);
     }
